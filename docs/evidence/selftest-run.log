@@ -1,0 +1,75 @@
+求解器: /workspace/build/solver
+Python: 3.11.2  平台: Linux x86_64
+
+[0] C++ 内置自检 (solver --selftest)
+== C++ solver built-in selftest ==
+  [PASS] FFT roundtrip N=64 maxErr=0.000000
+  [PASS] Parseval N=64
+  [PASS] FFT roundtrip N=128 maxErr=0.000000
+  [PASS] Parseval N=128
+  [PASS] FFT roundtrip N=1024 maxErr=0.000000
+  [PASS] Parseval N=1024
+  [PASS] FFT roundtrip N=65536 maxErr=0.000000
+  [PASS] Parseval N=65536
+  [PASS] analytic A T(0)=min(r1,r2)=0.22
+  [PASS] analytic A T(1/64) plateau=0.22
+  [PASS] analytic A T(2/64)=0.20875
+  [PASS] analytic B T(0.5)=0.22
+  [PASS] analytic B T(33/64) plateau=0.22
+  [PASS] analytic B T(34/64)=0.20875
+  [PASS] drift guard accepts relative 5e-10
+  [PASS] drift guard rejects relative 5e-9
+  [PASS] valid baseline request
+  [PASS] reject r1>0.9
+  [PASS] reject r2<0.1
+  [PASS] reject gear=129
+  [PASS] reject N=100 (not power of two)
+  [PASS] reject N=32 (<64)
+  [PASS] reject N=131072 (>65536)
+  [PASS] sample A solve ok (drift=0.000000)
+  [PASS] sample A drift < 1e-9
+  [PASS] sample A peaks == {0,1} (got 0,1,)
+  [PASS] sample A max == 15/64 quantized (got 0.234375)
+  [PASS] sample B solve ok (drift=0.000000)
+  [PASS] sample B drift < 1e-9
+  [PASS] sample B peaks == {32,33} (got 32,33,)
+  [PASS] sample B max == 15/64 quantized (got 0.234375)
+  [PASS] sample C solve ok (drift=0.000000)
+  [PASS] sample C drift < 1e-9
+  [PASS] sample C peaks == {0,32} (got 0,32,)
+  [PASS] sample C max == 1/8 (got 0.125000)
+  [INFO] sample C solve_ms=18.9695 rusage_maxrss_kb=16640 vmhwm_kb=5504
+== selftest: 35/35 checks passed ==
+
+[1] 解析曲线 RMSE：(0.24,0.22) 零距 k=0 / 半距 k=64，N=64 vs 128
+    zero-k0   N=  64  RMSE=8.575264e-03  peaks=[0, 1]  Tmax=0.234375000000  drift=4.44e-16  solve=0.027 ms
+    zero-k0   N= 128  RMSE=3.437056e-03  peaks=[0, 1]  Tmax=0.226562500000  drift=6.88e-16  solve=0.044 ms
+    -> 判据: 细档更小=True (比值 0.4008), 两档均<1e-8=False => PASS
+    half-k64  N=  64  RMSE=8.575264e-03  peaks=[32, 33]  Tmax=0.234375000000  drift=2.22e-16  solve=0.029 ms
+    half-k64  N= 128  RMSE=3.437056e-03  peaks=[32, 33]  Tmax=0.226562500000  drift=6.88e-16  solve=0.043 ms
+    -> 判据: 细档更小=True (比值 0.4008), 两档均<1e-8=False => PASS
+
+[2] RSS 限额：(0.25,0.25) k=32 N=65536
+    求解器 VmHWM 峰值 RSS = 5216 KiB = 5.09 MiB（求解器镜像自身，主判据）
+    getrusage ru_maxrss   = 17152 KiB = 16.75 MiB（含 Python fork 启动窗口，保守口径）
+    RUSAGE_CHILDREN.ru_maxrss = 17152 KiB（父进程交叉核对）
+    限额 32 MiB = 32768 KiB
+    peaks=[0, 32] Tmax=0.125000000000 solve=19.26 ms drift=1.22e-12
+    -> RSS 判据 PASS（VmHWM 与保守 ru_maxrss 均 < 32 MiB）
+
+[3] 可复现：三组样例 A/B/C 交替各跑 10 轮（共 30 个进程）
+    A_0.24_0.22_k0             fp=9c7d4b03d3f7c30d peaks=[0, 1] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.043ms 最大漂移=6.88e-16 => PASS
+    B_0.24_0.22_k64            fp=eac5c5b3cebafe62 peaks=[32, 33] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.046ms 最大漂移=6.88e-16 => PASS
+    C_0.25_0.25_k32_N65536     fp=39c0931ea49e5486 peaks=[0, 32] 曲线逐位一致=True 峰位一致=True 耗时中位数=19.274ms 最大漂移=1.22e-12 => PASS
+    30 次交替求解总墙钟 0.28 s（含进程启动与 JSON 序列化）
+
+[4] 错误契约与输入校验
+    [PASS] r1 越界: code=INVALID_REQUEST msg=前片开口比 r1 必须在 0.1～0.9 之间
+    [PASS] r2 越界: code=INVALID_REQUEST msg=后片开口比 r2 必须在 0.1～0.9 之间
+    [PASS] gear 越界: code=INVALID_REQUEST msg=间距档 k 必须是 0～128 的整数（每档为完整自成像距离的 1/128）
+    [PASS] N 非 2 的幂: code=INVALID_REQUEST msg=采样数 N 必须是 64～65536 之间的 2 的幂
+    [PASS] N 超上限: code=INVALID_REQUEST msg=采样数 N 必须是 64～65536 之间的 2 的幂
+    [PASS] 畸形 JSON 返回结构化错误
+
+================ SELFTEST PASS ================
+全部条款通过，总耗时 0.36 s；报告: /workspace/build/selftest-report.json

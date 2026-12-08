@@ -1,0 +1,19 @@
+# 构建产物与本地环境（镜像内只编译/拷贝需要的源码）
+/build/
+**/*.o
+/.venv/
+/venv/
+
+# 版本控制与 CI
+.git/
+.gitignore
+
+# Python 缓存
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 本地诊断/临时文件
+*.log
+/build/**/*.txt

@@ -1,0 +1,10 @@
+== ASan/UBSan check: build/solver_asan ==
+-- [1/2] built-in selftest under sanitizers (timeout 120s) --
+  [PASS] sample C max == 1/8 (got 0.125000)
+  [INFO] sample C solve_ms=70.8606 rusage_maxrss_kb=12928 vmhwm_kb=13032
+== selftest: 35/35 checks passed ==
+-- [2/2] three task samples through ASan CLI (timeout 120s each) --
+    case A.out.json   peaks=[0, 1] Tmax=0.234375000000 drift=4.44e-16 vmhwm_kb=8504 OK
+    case B.out.json   peaks=[32, 33] Tmax=0.234375000000 drift=2.22e-16 vmhwm_kb=8540 OK
+    case C.out.json   peaks=[0, 32] Tmax=0.125000000000 drift=1.22e-12 vmhwm_kb=10296 OK
+== ASan/UBSan check PASS（无内存错误、无未定义行为、无泄漏；三样本峰位正确） ==

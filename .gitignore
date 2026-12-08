@@ -1,0 +1,19 @@
+# 构建产物
+/build/
+*.o
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+
+# 自测临时报告（保留 build/selftest-report.json 也行；整体忽略 build）
+/tmp/

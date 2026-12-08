@@ -1,0 +1,179 @@
+{
+  "solver": "/workspace/build/solver",
+  "rounds": 10,
+  "skip_rss": false,
+  "phases": {
+    "builtin_selftest": "PASS",
+    "rmse_analytic": [
+      {
+        "case": "zero-k0",
+        "gear": 0,
+        "analytic_max": 0.22,
+        "analytic_peak_indices": [
+          0,
+          1
+        ],
+        "grids": {
+          "64": {
+            "rmse": 0.0085752642087577,
+            "peak_indices": [
+              0,
+              1
+            ],
+            "max_transmission": 0.2343750000000001,
+            "relative_drift": 4.440892098500626e-16,
+            "solve_ms": 0.032246
+          },
+          "128": {
+            "rmse": 0.0034370560792905264,
+            "peak_indices": [
+              0,
+              1
+            ],
+            "max_transmission": 0.22656250000000022,
+            "relative_drift": 6.87622002348484e-16,
+            "solve_ms": 0.048109
+          }
+        },
+        "criterion": {
+          "rmse64": 0.0085752642087577,
+          "rmse128": 0.0034370560792905264,
+          "finer_smaller": true,
+          "both_below_1e-8": false,
+          "passed": true
+        }
+      },
+      {
+        "case": "half-k64",
+        "gear": 64,
+        "analytic_max": 0.21999999999999997,
+        "analytic_peak_indices": [
+          32,
+          33
+        ],
+        "grids": {
+          "64": {
+            "rmse": 0.008575264208757689,
+            "peak_indices": [
+              32,
+              33
+            ],
+            "max_transmission": 0.23437500000000006,
+            "relative_drift": 2.220446049250313e-16,
+            "solve_ms": 0.02804
+          },
+          "128": {
+            "rmse": 0.0034370560792905246,
+            "peak_indices": [
+              32,
+              33
+            ],
+            "max_transmission": 0.22656250000000022,
+            "relative_drift": 6.87622002348484e-16,
+            "solve_ms": 0.04501
+          }
+        },
+        "criterion": {
+          "rmse64": 0.008575264208757689,
+          "rmse128": 0.0034370560792905246,
+          "finer_smaller": true,
+          "both_below_1e-8": false,
+          "passed": true
+        }
+      }
+    ],
+    "rss_sample_c": {
+      "vmhwm_kib": 5264,
+      "self_reported_peak_rss_kib": 17280,
+      "children_rusage_maxrss_kib": 17280,
+      "limit_kib": 32768,
+      "skip": false,
+      "peaks": [
+        0,
+        32
+      ],
+      "max_transmission": 0.12500000000015588,
+      "solve_ms": 19.429616,
+      "relative_drift": 1.2152501227546963e-12
+    },
+    "reproducibility": {
+      "rounds_per_group": 10,
+      "total_runs": 30,
+      "wall_seconds": 0.279,
+      "groups": {
+        "A_0.24_0.22_k0": {
+          "rounds": 10,
+          "curve_bitwise_identical": true,
+          "peak_lists_identical": true,
+          "curve_fingerprint": "9c7d4b03d3f7c30d",
+          "peak_indices": [
+            0,
+            1
+          ],
+          "expected_peak_indices": [
+            0,
+            1
+          ],
+          "peaks_match_analytic_structure": true,
+          "max_relative_drift": 6.87622002348484e-16,
+          "rss_kb_max": 17536,
+          "timing": {
+            "min_ms": 0.0401,
+            "median_ms": 0.0435,
+            "max_ms": 0.0549
+          },
+          "passed": true
+        },
+        "B_0.24_0.22_k64": {
+          "rounds": 10,
+          "curve_bitwise_identical": true,
+          "peak_lists_identical": true,
+          "curve_fingerprint": "eac5c5b3cebafe62",
+          "peak_indices": [
+            32,
+            33
+          ],
+          "expected_peak_indices": [
+            32,
+            33
+          ],
+          "peaks_match_analytic_structure": true,
+          "max_relative_drift": 6.87622002348484e-16,
+          "rss_kb_max": 17536,
+          "timing": {
+            "min_ms": 0.0419,
+            "median_ms": 0.0452,
+            "max_ms": 0.0489
+          },
+          "passed": true
+        },
+        "C_0.25_0.25_k32_N65536": {
+          "rounds": 10,
+          "curve_bitwise_identical": true,
+          "peak_lists_identical": true,
+          "curve_fingerprint": "39c0931ea49e5486",
+          "peak_indices": [
+            0,
+            32
+          ],
+          "expected_peak_indices": [
+            0,
+            32
+          ],
+          "peaks_match_analytic_structure": true,
+          "max_relative_drift": 1.2152501227546963e-12,
+          "rss_kb_max": 17536,
+          "timing": {
+            "min_ms": 19.0486,
+            "median_ms": 19.1931,
+            "max_ms": 19.8607
+          },
+          "passed": true
+        }
+      }
+    },
+    "error_contract": "PASS"
+  },
+  "result": "PASS",
+  "elapsed_seconds": 0.36
+}

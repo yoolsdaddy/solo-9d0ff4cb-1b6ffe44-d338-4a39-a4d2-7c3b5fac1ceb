@@ -1,0 +1,43 @@
+# 双光栅装调试算 —— 可启动的 Docker Compose
+#   docker compose up --build        # 启动试算页 http://localhost:8000
+#   docker compose run --rm selftest # 在容器内运行端到端样例自测（RMSE/RSS/十次复现）
+services:
+  web:
+    build:
+      context: .
+      target: runtime
+    image: double-grating-trial:latest
+    container_name: dgrating-web
+    ports:
+      - "8000:8000"
+    environment:
+      SOLVER_BIN: /app/solver/solver
+      SOLVER_TIMEOUT: "30"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).read()"]
+      interval: 10s
+      timeout: 3s
+      start_period: 6s
+      retries: 5
+
+  # 一次性自测服务（默认不随 `up` 启动；用 `docker compose run --rm selftest`）
+  selftest:
+    profiles: ["test"]
+    build:
+      context: .
+      target: runtime
+    image: double-grating-trial:latest
+    container_name: dgrating-selftest
+    environment:
+      SOLVER_BIN: /app/solver/solver
+    command:
+      - python
+      - /app/tools/selftest.py
+      - --solver
+      - /app/solver/solver
+      - --rounds
+      - "10"
+      - --report
+      - /tmp/selftest-report.json
+    restart: "no"
