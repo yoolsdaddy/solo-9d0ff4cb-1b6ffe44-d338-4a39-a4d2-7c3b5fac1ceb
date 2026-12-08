@@ -38,6 +38,8 @@ services:
       - /app/solver/solver
       - --rounds
       - "10"
+      - --thermal-rounds
+      - "5"
       - --report
       - /tmp/selftest-report.json
     restart: "no"

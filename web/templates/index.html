@@ -3,22 +3,22 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>双光栅装调 · 近轴衍射透光试算</title>
+  <title>双光栅脉冲积热 · 最短关光间歇试算</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 <header class="site-header">
   <div class="wrap">
     <div class="brand">
-      <span class="brand-mark">⛓</span>
+      <span class="brand-mark">🔥</span>
       <div>
-        <h1>双光栅装调 · 横移寻优试算页</h1>
-        <p class="subtitle">同周期双片光栅 · 单周期一维近轴衍射（C++ / FFT）· 64 个等距横移位置 · 功率以前片入射功率为单位</p>
+        <h1>双光栅脉冲光照 · 第二片遮光涂层积热试算页</h1>
+        <p class="subtitle">沿用近轴衍射光路（C++ / FFT）· 一维无量纲导热方程周期稳态谱解 · 关光间歇 0～2 步长 0.01 寻优</p>
       </div>
     </div>
     <div class="header-meta">
       <span class="badge {{ 'ok' if solver_exists else 'warn' }}">求解器：{{ '已就绪' if solver_exists else '未找到 ' + solver_bin }}</span>
-      <span class="badge">Flask + C++</span>
+      <span class="badge">Flask + C++17</span>
     </div>
   </div>
 </header>
@@ -26,74 +26,124 @@
 <main class="wrap layout">
   <!-- ======================= 参数面板 ======================= -->
   <section class="card panel-form" aria-label="参数填写">
-    <h2 class="card-title"><span class="num">1</span>填写装调参数</h2>
+    <h2 class="card-title"><span class="num">1</span>填写试算参数</h2>
 
-    <div class="field">
-      <label for="r1_num">前片开口比 r<sub>1</sub>
-        <span class="hint">开口宽度 / 周期，0.1～0.9</span>
-      </label>
-      <div class="input-row">
-        <input type="range" id="r1_range" min="0.1" max="0.9" step="0.01" value="0.24"
-               aria-label="前片开口比滑块">
-        <input type="number" id="r1_num" min="0.1" max="0.9" step="0.01" value="0.24" inputmode="decimal">
+    <div class="param-group">
+      <p class="group-title">原双光栅光路参数（沿用原试算）</p>
+
+      <div class="field">
+        <label for="r1_num">前片开口比 r<sub>1</sub>
+          <span class="hint">开口宽度 / 周期，0.1～0.9</span>
+        </label>
+        <div class="input-row">
+          <input type="range" id="r1_range" min="0.1" max="0.9" step="0.01" value="0.24"
+                 aria-label="前片开口比滑块">
+          <input type="number" id="r1_num" min="0.1" max="0.9" step="0.01" value="0.24" inputmode="decimal">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="r2_num">后片开口比 r<sub>2</sub>
+          <span class="hint">两片同周期，0.1～0.9；遮光带吸收全部入射光</span>
+        </label>
+        <div class="input-row">
+          <input type="range" id="r2_range" min="0.1" max="0.9" step="0.01" value="0.31"
+                 aria-label="后片开口比滑块">
+          <input type="number" id="r2_num" min="0.1" max="0.9" step="0.01" value="0.31" inputmode="decimal">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="gear_num">间距档 k
+          <span class="hint">0～128 整数；每档 = 完整自成像距离 z<sub>T</sub> 的 1/128</span>
+        </label>
+        <div class="input-row">
+          <input type="range" id="gear_range" min="0" max="128" step="1" value="0"
+                 aria-label="间距档滑块">
+          <input type="number" id="gear_num" min="0" max="128" step="1" value="0" inputmode="numeric">
+        </div>
+        <div class="readout">物理间距 z / z<sub>T</sub> = <strong id="zt_frac">0 / 128 = 0.000</strong>
+          <span class="muted">（k=0 零距接触；k=64 半距；k=32 四分之一距）</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="samples">衍射 / 热学采样数 N
+          <span class="hint">单周期等距网格点，限 2 的幂（64～65536）</span>
+        </label>
+        <select id="samples">
+          <option value="64">64</option>
+          <option value="128">128</option>
+          <option value="256">256</option>
+          <option value="512">512</option>
+          <option value="1024">1024</option>
+          <option value="2048" selected>2048（默认）</option>
+          <option value="4096">4096</option>
+          <option value="8192">8192</option>
+          <option value="16384">16384</option>
+          <option value="32768">32768</option>
+          <option value="65536">65536</option>
+        </select>
       </div>
     </div>
 
-    <div class="field">
-      <label for="r2_num">后片开口比 r<sub>2</sub>
-        <span class="hint">两片同周期，0.1～0.9</span>
-      </label>
-      <div class="input-row">
-        <input type="range" id="r2_range" min="0.1" max="0.9" step="0.01" value="0.22"
-               aria-label="后片开口比滑块">
-        <input type="number" id="r2_num" min="0.1" max="0.9" step="0.01" value="0.22" inputmode="decimal">
-      </div>
-    </div>
+    <div class="param-group thermal-group">
+      <p class="group-title">脉冲热学填写项</p>
 
-    <div class="field">
-      <label for="gear_num">间距档 k
-        <span class="hint">0～128 整数；每档 = 完整自成像距离 z<sub>T</sub> 的 1/128</span>
-      </label>
-      <div class="input-row">
-        <input type="range" id="gear_range" min="0" max="128" step="1" value="0"
-               aria-label="间距档滑块">
-        <input type="number" id="gear_num" min="0" max="128" step="1" value="0" inputmode="numeric">
+      <div class="field">
+        <label for="shiftj_num">横移格 j
+          <span class="hint">后片相对前片横移的 64 等分格，j=0…63；也可点击下方透光曲线选格</span>
+        </label>
+        <div class="input-row">
+          <input type="range" id="shiftj_range" min="0" max="63" step="1" value="32"
+                 aria-label="横移格滑块">
+          <input type="number" id="shiftj_num" min="0" max="63" step="1" value="32" inputmode="numeric">
+        </div>
+        <div class="readout">横移分数 s = j/64 = <strong id="sj_frac">0.5000</strong>
+          <span class="muted">（j=32 即横移半周期）</span></div>
       </div>
-      <div class="readout">物理间距 z / z<sub>T</sub> = <strong id="zt_frac">0 / 128 = 0.000</strong>
-        <span class="muted">（z<sub>T</sub> = 2d²/λ；k=64 为半距，k=32 为四分之一距，k=128 为完整自成像）</span>
-      </div>
-    </div>
 
-    <div class="field">
-      <label for="samples">衍射采样数 N
-        <span class="hint">单周期等距网格点，限 2 的幂（64～65536）</span>
-      </label>
-      <select id="samples">
-        <option value="64">64</option>
-        <option value="128">128</option>
-        <option value="256">256</option>
-        <option value="512">512</option>
-        <option value="1024">1024</option>
-        <option value="2048" selected>2048（默认）</option>
-        <option value="4096">4096</option>
-        <option value="8192">8192</option>
-        <option value="16384">16384</option>
-        <option value="32768">32768</option>
-        <option value="65536">65536</option>
-      </select>
-      <div class="readout muted">横移曲线固定在一周期内等距取 64 个位置 s<sub>j</sub> = j/64（j=0…63）；因 64 整除 N，横移对应整数网格移位。</div>
+      <div class="field">
+        <label for="ton_num">开光时长 t<sub>on</sub>
+          <span class="hint">无量纲时间，允许 0.01～1；方波脉冲，关光期无热源</span>
+        </label>
+        <div class="input-row">
+          <input type="range" id="ton_range" min="0.01" max="1" step="0.01" value="0.1"
+                 aria-label="开光时长滑块">
+          <input type="number" id="ton_num" min="0.01" max="1" step="0.01" value="0.1" inputmode="decimal">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="limit_num">温升上限 L
+          <span class="hint">开光末全片峰值温升不得超过该值（无量纲）</span>
+        </label>
+        <div class="input-row">
+          <input type="number" id="limit_num" min="0" step="0.001" value="0.105" inputmode="decimal">
+          <div class="limit-chips">
+            <button type="button" class="btn-mini" data-limit="0.105">L=0.105</button>
+            <button type="button" class="btn-mini" data-limit="0.10">L=0.10</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="model-readout">
+        方程 ∂θ/∂t = 0.01·∂²θ/∂u² − θ + q(u)·h(t)；周期边界；热容 C=1、线性散热率 γ=1、
+        扩散率 α=0.01；按长期周期稳态评估开光末 max<sub>u</sub>θ。
+      </div>
     </div>
 
     <button id="solve_btn" class="btn-primary" type="button">
-      <span class="btn-label">开始求解</span><span class="btn-spinner" aria-hidden="true"></span>
+      <span class="btn-label">开始热算</span><span class="btn-spinner" aria-hidden="true"></span>
     </button>
 
     <div class="presets">
-      <p class="presets-title">任务自测样例（点击填充并求解）</p>
-      <div class="preset-buttons">
-        <button class="btn-preset" type="button" data-preset="A">样例 A<br><small>r₁=0.24 r₂=0.22 · 零距 k=0</small></button>
-        <button class="btn-preset" type="button" data-preset="B">样例 B<br><small>r₁=0.24 r₂=0.22 · 半距 k=64</small></button>
-        <button class="btn-preset" type="button" data-preset="C">样例 C<br><small>r₁=r₂=0.25 · 四分之一距 k=32 · N=65536</small></button>
+      <p class="presets-title">任务样例（点击填充并求解）</p>
+      <div class="preset-buttons preset-grid">
+        <button class="btn-preset" type="button" data-preset="T24A">热解析例 · L=0.105<br><small>r₁=0.24 r₂=0.31 · k=0 · j=32 半周期 · t_on=0.1</small></button>
+        <button class="btn-preset" type="button" data-preset="T24B">同光路 · L=0.10<br><small>上限更严：预期 0～2 内无合格档（演示撤建议）</small></button>
+        <button class="btn-preset" type="button" data-preset="T65K">65536 点复现档<br><small>N=65536 · 开光 0.1 · L=0.105（约 1.6 s）</small></button>
+        <button class="btn-preset" type="button" data-preset="ZERO">对齐零吸收对照<br><small>j=0：0.24 开口落入 0.31 开口，遮光带无热</small></button>
       </div>
     </div>
   </section>
@@ -102,67 +152,106 @@
   <section class="panel-results">
     <div id="error_banner" class="error-banner" role="alert" hidden>
       <strong>求解被拒绝：</strong><span id="error_msg"></span>
-      <div class="error-note">按约定已撤下透光曲线与最高点结果。</div>
+      <div class="error-note" id="error_note">按约定已撤下旧的关光建议与全部结果。</div>
+    </div>
+
+    <div id="nowrap_banner" class="nowrap-banner" role="status" hidden>
+      <strong>⚠ 无合格关光档：</strong><span id="nowrap_msg"></span>
+      <div class="error-note">已撤下旧建议；下方扫描曲线仍显示全部 201 档峰值与上限线，供调整参数。</div>
     </div>
 
     <div class="card answer-card" id="answer_card">
-      <h2 class="card-title"><span class="num">2</span>横移多少透光最多？</h2>
+      <h2 class="card-title"><span class="num">2</span>最短关光间歇是多少？</h2>
       <div id="answer_text" class="answer-text">正在求解…</div>
-      <div id="peak_chips" class="peak-chips"></div>
+      <div id="rec_chips" class="peak-chips"></div>
     </div>
 
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-label">最大透光率 T<sub>max</sub></div>
-        <div class="stat-value" id="stat_tmax">—</div>
-        <div class="stat-sub">单位：前片入射功率 P<sub>in,1</sub> = 1</div>
+        <div class="stat-label">最短关光间歇 b*</div>
+        <div class="stat-value" id="stat_boff">—</div>
+        <div class="stat-sub" id="boff_sub">0～2.00 · 步长 0.01（201 档）</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">全部最高点</div>
-        <div class="stat-value" id="stat_npeaks">—</div>
-        <div class="stat-sub">64 个横移点中的并列全局峰</div>
+        <div class="stat-label">开光末峰值温升 M*</div>
+        <div class="stat-value" id="stat_peak">—</div>
+        <div class="stat-sub" id="peak_sub">上限 —</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">C++ 求解耗时</div>
-        <div class="stat-value" id="stat_ms">—</div>
-        <div class="stat-sub" id="stat_wall">进程墙钟 —</div>
+        <div class="stat-label">热点位置</div>
+        <div class="stat-value stat-hot" id="stat_hot">—</div>
+        <div class="stat-sub" id="hot_sub">u = x/d（周期坐标）</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">两片功率相对漂移</div>
+        <div class="stat-label">功率漂移 δP / 耗时</div>
         <div class="stat-value drift-ok" id="stat_drift">—</div>
-        <div class="stat-sub">阈值 1×10⁻⁹；超限即报错撤曲线</div>
+        <div class="stat-sub" id="drift_sub">阈值 1×10⁻⁹</div>
       </div>
     </div>
 
     <div class="card chart-card">
       <div class="chart-head">
-        <h2 class="card-title"><span class="num">3</span>透光曲线 T(s)</h2>
+        <h2 class="card-title"><span class="num">3</span>峰值温升随关光间歇扫描 M(b)</h2>
         <div class="chart-legend">
-          <span class="legend-line"></span> 64 点透光率
-          <span class="legend-dot"></span> 全局最高点
+          <span class="legend-line"></span>201 档峰值
+          <span class="legend-limit"></span>温升上限
+          <span class="legend-dot green"></span>最短合格档
+          <span class="legend-dot red"></span>最长档仍超限
         </div>
       </div>
       <div class="chart-wrap">
-        <canvas id="curve_canvas" aria-label="透光率随横移分数变化的曲线"></canvas>
-        <div id="chart_empty" class="chart-empty">尚无曲线：填写参数后点击「开始求解」</div>
+        <canvas id="scan_canvas" aria-label="开光末峰值温升随关光间歇变化的扫描曲线"></canvas>
+        <div id="scan_empty" class="chart-empty">尚无结果：填写参数后点击「开始热算」</div>
       </div>
-      <p class="chart-axis-note">横轴：后片相对前片的横移分数 s = δ/d（0～1 为一个周期，s=0 为零偏、开口左缘对齐）；纵轴：双片透射功率 / 前片入射功率。</p>
+      <p class="chart-axis-note">横轴：关光间歇 b（无量纲时间，0＝关光 0 时长即连续受光）；纵轴：长期周期稳态开光末全片峰值温升。绿点为首个满足 M(b)≤L 的网格档；悬停可读每档数值与热点。</p>
+    </div>
+
+    <div class="card chart-card">
+      <div class="chart-head">
+        <h2 class="card-title"><span class="num">4</span>开光末全片温升分布 θ(u) 与吸收热源 q(u)</h2>
+        <div class="chart-legend">
+          <span class="legend-line" style="background:#e23d57"></span>温升 θ(u)
+          <span class="legend-fill"></span>遮光带吸收热源 q(u)
+          <span class="legend-dot"></span>热点
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="field_canvas" aria-label="开光末温度沿周期坐标的分布与热点"></canvas>
+        <div id="field_empty" class="chart-empty">尚无温度分布</div>
+      </div>
+      <p class="chart-axis-note">红曲线为推荐工况（无合格档时为 b=2.00）开光末的周期稳态温度场；淡蓝填充为第二片遮光带吸收的归一化热源 q(u)=|E_z(u)|²·(1−g₂,shift)，开口处 q=0。红点为全片最高温热点。</p>
+    </div>
+
+    <div class="card chart-card">
+      <div class="chart-head">
+        <h2 class="card-title"><span class="num">5</span>同一光路的 64 横移透光曲线（点击选横移格）</h2>
+        <div class="chart-legend">
+          <span class="legend-line"></span>64 点透光率 T(s)
+          <span class="legend-dot"></span>光学最高点
+          <span class="legend-dot green"></span>当前横移格 j
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="curve_canvas" aria-label="透光率随横移分数变化的曲线，点击可选择横移格"></canvas>
+        <div id="chart_empty" class="chart-empty">尚无曲线</div>
+      </div>
+      <p class="chart-axis-note">横轴：后片相对前片横移分数 s=δ/d（j/64）；纵轴：双片透射功率 / 前片入射功率。<b>点击曲线任意位置即把横移格 j 设为最近格并重新热算</b>；绿色竖线/点为当前选定格（热学热源按该格的遮光带计算）。</p>
     </div>
 
     <div class="card peaks-card">
-      <h2 class="card-title"><span class="num">4</span>所有最高点明细</h2>
+      <h2 class="card-title"><span class="num">6</span>推荐依据与诊断</h2>
       <div class="table-wrap">
         <table class="peaks-table">
           <thead>
-            <tr><th>峰序号 j</th><th>横移分数 s = j/64</th><th>横移量 δ（以周期 d 计）</th><th>T(s) / P<sub>in,1</sub></th></tr>
+            <tr><th>项目</th><th>数值</th><th>说明</th></tr>
           </thead>
-          <tbody id="peaks_body">
-            <tr><td colspan="4" class="muted">等待求解…</td></tr>
+          <tbody id="detail_body">
+            <tr><td colspan="3" class="muted">等待求解…</td></tr>
           </tbody>
         </table>
       </div>
       <details class="diag">
-        <summary>求解诊断（功率平衡 / 内存 / 参数回显）</summary>
+        <summary>完整 JSON 诊断（扫描 / 场 / 功率平衡 / 内存 / 参数回显）</summary>
         <pre id="diag_json">—</pre>
       </details>
     </div>
@@ -171,28 +260,30 @@
 
 <section class="wrap docs">
   <div class="card">
-    <h2 class="card-title">模型约定与自测基准</h2>
+    <h2 class="card-title">模型约定与任务自测基准</h2>
     <div class="docs-grid">
       <div>
-        <h3>物理与数值方法</h3>
+        <h3>热学模型与数值方法</h3>
         <ul>
-          <li>均匀平面波垂直入射；单周期一维近轴衍射，周期归一化为 d=1。</li>
-          <li>前片开口为左缘对齐的矩形（开口比 r₁）；间距 z 以完整 Talbot 距离 z<sub>T</sub>=2d²/λ 为基准分 128 档，档 k 对应相位因子 p<sub>m</sub>=exp(−i2π k m²/128)。</li>
-          <li>C++ 用 N 点等距网格 + 内置 radix-2 FFT 做前片场传播，再与移位后的后片开口相乘积分；64 个横移位置 s<sub>j</sub>=j/64 均对应整数网格循环移位。</li>
-          <li>功率守恒守卫：比较前片出射功率 P₁ 与到达后片平面的功率 P_arr，相对漂移 &gt; 10⁻⁹ 即返回 POWER_DRIFT，前端撤下曲线。</li>
+          <li>坐标以周期归一化 u=x/d∈[0,1)，周期边界；方程 ∂θ/∂t = α∂²θ/∂u² − γθ + q(u)h(t)，α=0.01、热容 C=1、线性散热率 γ=1；开光期 h=1（时长 t_on∈[0.01,1]），关光期 h=0。</li>
+          <li>热源来自同一 C++/FFT 光路：后片平面光强 |E_z|² 乘以后片移位后的遮光带 1−g₂；<b>遮光带吸收落在其上的全部光，开口不吸热</b>。功率漂移守卫 δP&gt;1e-9 时返回 POWER_DRIFT（HTTP 422），不给出热学建议。</li>
+          <li>热学用 N 点傅里叶谱离散 + 模态精确指数映射求长期周期稳态：第 m 模态 λ_m=1+0.01(2πm)²，开光末系数 Θ_m=q̂_m/λ_m·(1−e^{−λ_m a})/(1−e^{−λ_m(a+b)})；对 b=0.00…2.00 共 201 档各做一次逆 FFT 取全片峰。单线程、确定性、无第三方库。</li>
+          <li>选档：按 k 升序取首个 M(k·0.01)≤L 的档；201 档均不合格则返回 NO_QUALIFYING_OFF 与原因，前端撤下旧建议。</li>
         </ul>
       </div>
       <div>
-        <h3>任务规定的自测样例（见 <code>tools/selftest.py</code>）</h3>
+        <h3>题面解析例与复现条款（见 <code>tools/selftest.py</code>）</h3>
         <table class="ref-table">
-          <thead><tr><th>样例</th><th>配置</th><th>解析峰位（64 点）</th></tr></thead>
-          <tbody>
-            <tr><td>A</td><td>r₁=0.24, r₂=0.22, k=0（零距）</td><td>j=0, 1（s=0, 1/64）</td></tr>
-            <tr><td>B</td><td>r₁=0.24, r₂=0.22, k=64（半距）</td><td>j=32, 33（s=1/2, 33/64）</td></tr>
-            <tr><td>C</td><td>r₁=r₂=0.25, k=32（四分之一距）, N=65536</td><td>j=0, 32（s=0, 1/2），T<sub>max</sub>=1/8</td></tr>
+          <thead><tr><th>条款</th><th>配置 / 判据</th><th>实测</th></tr></thead>
+          <tbody id="ref_rows">
+            <tr><td>解析收敛</td><td>r₁=0.24,r₂=0.31,k=0,j=32（半周期）,t_on=t_off=0.1；N=128 峰温误差 &lt; N=64</td><td id="ref_conv">7.039e-3 → 1.669e-3（比值 0.237）✅</td></tr>
+            <tr><td>L=0.105</td><td>N=65536,t_on=0.1，最短档</td><td id="ref_105">b*=1.58（k=158），M=0.1049761，热点 u=0.119995 ✅</td></tr>
+            <tr><td>L=0.10</td><td>同上，交替各 5 次</td><td id="ref_10">无合格档（M(b=2)=0.1006549&gt;0.10）；5 次指纹一致 ✅</td></tr>
+            <tr><td>RSS</td><td>常规 C++ 进程峰值 RSS ≤ 32 MiB</td><td id="ref_rss">热学 N=65536 VmHWM 最大 ≈7.4 MiB（限额 32 MiB）✅</td></tr>
+            <tr><td>ASan</td><td>--selftest 全项 + 热学 CLI，无报告</td><td id="ref_asan">64/64；asan_check.sh RC=0（光学+热学 6 案例）✅</td></tr>
           </tbody>
         </table>
-        <p class="muted">A/B 的 N=64→128 解析 RMSE 单调下降（约 8.58e-3 → 3.44e-3）；三组样例交替各 10 次，曲线逐位一致、峰位一致；C 样例求解器自身峰值 RSS（VmHWM）约 5 MiB，低于 32 MiB 限额。</p>
+        <p class="muted">解析参考为矩形热源 [0,0.24) 的高阶级数峰温（弧心 u=0.12）：M_exact(0.1,0.1)≈0.374461；N=64 误差≈7.04e-3，N=128≈1.67e-3（二阶收敛）。L=0.105 时 b*=1.58（M≈0.104976）；L=0.10 时 b=2.00 的 M≈0.100655 仍超限，故无合格档。</p>
       </div>
     </div>
   </div>
@@ -200,8 +291,8 @@
 
 <footer class="site-footer">
   <div class="wrap">
-    <span>双光栅装调试算 · Flask + C++17 FFT 求解器 · Docker Compose 可启动</span>
-    <span class="muted">结果为近轴标量衍射模型；实际装调还需考虑波长、有限口径、倾斜与对准误差。</span>
+    <span>双光栅脉冲积热试算 · Flask + C++17（FFT + 谱方法导热）· Docker Compose 可启动</span>
+    <span class="muted">无量纲模型；实际温升需结合真实 d、λ、光功率密度、涂层热物性与散热条件换算。</span>
   </div>
 </footer>
 

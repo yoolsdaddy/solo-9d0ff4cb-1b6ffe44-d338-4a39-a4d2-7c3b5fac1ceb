@@ -1,3 +1,4 @@
+python3 tools/selftest.py --solver build/solver --rounds 10 --thermal-rounds 5
 求解器: /workspace/build/solver
 Python: 3.11.2  平台: Linux x86_64
 
@@ -38,29 +39,60 @@ Python: 3.11.2  平台: Linux x86_64
   [PASS] sample C drift < 1e-9
   [PASS] sample C peaks == {0,32} (got 0,32,)
   [PASS] sample C max == 1/8 (got 0.125000)
-  [INFO] sample C solve_ms=18.9695 rusage_maxrss_kb=16640 vmhwm_kb=5504
-== selftest: 35/35 checks passed ==
+  [INFO] sample C solve_ms=18.9772 rusage_maxrss_kb=17664 vmhwm_kb=5504
+  [PASS] thermal T24 N=64 solve ok (drift=0.000000)
+  [PASS] thermal scan has 201 bins
+  [PASS] thermal T24 drift < 1e-9
+  [PASS] thermal T24 N=128 solve ok
+  [INFO] thermal analytic ref M(b=0.1)=0.374461  N64 peak=0.3815 err=0.00703941  N128 peak=0.37613 err=0.00166926
+  [PASS] thermal peak error N128 < N64 (e128=0.001669 e64=0.007039)
+  [PASS] thermal errors in expected convergence range
+  [PASS] thermal N128 hotspot near rectangle center u=0.12 (got u=0.117188)
+  [PASS] thermal absorbed power ~= r1=0.24 (got 0.242188)
+  [PASS] thermal half-shift path transmits ~0
+  [PASS] thermal N65536 L=0.105 solve ok
+  [PASS] thermal L=0.105 -> shortest off k=158 b=1.58 (got status=OK k=158)
+  [PASS] thermal b=1.58 peak ~= 0.104976 and <= limit (got 0.104976)
+  [PASS] thermal M(b=2.00) ~= 0.10065 (got 0.100655)
+  [PASS] thermal scan M(b) non-increasing in off-time
+  [INFO] thermal N65536 L=0.105: b*=1.58 M*=0.104976 hotspot u=0.119995 solve_ms=1570.2 vmhwm_kb=7996 rusage_kb=17664
+  [PASS] thermal L=0.10 -> NO_QUALIFYING_OFF (got NO_QUALIFYING_OFF)
+  [PASS] thermal L=0.10 reason: M(2)>0.10
+  [PASS] thermal N65536 repeated solve bitwise identical
+  [PASS] thermal N65536 VmHWM <= 32 MiB (got 7996 KiB)
+  [PASS] thermal aligned nested openings absorb ~0 (got Pabs=0.000000)
+  [PASS] thermal zero source -> shortest off b=0 with zero peak
+  [PASS] valid thermal defaults
+  [PASS] reject t_on=0.005 (<0.01)
+  [PASS] reject t_on=1.5 (>1)
+  [PASS] reject shift_j=64
+  [PASS] reject shift_j=-1
+  [PASS] reject temp_limit=0
+  [PASS] reject thermal N=100
+  [PASS] thermal POWER_DRIFT JSON carries ok=false + code
+  [PASS] thermal error JSON omits scan/recommendation (advice withdrawn)
+== selftest: 64/64 checks passed ==
 
 [1] 解析曲线 RMSE：(0.24,0.22) 零距 k=0 / 半距 k=64，N=64 vs 128
     zero-k0   N=  64  RMSE=8.575264e-03  peaks=[0, 1]  Tmax=0.234375000000  drift=4.44e-16  solve=0.027 ms
-    zero-k0   N= 128  RMSE=3.437056e-03  peaks=[0, 1]  Tmax=0.226562500000  drift=6.88e-16  solve=0.044 ms
+    zero-k0   N= 128  RMSE=3.437056e-03  peaks=[0, 1]  Tmax=0.226562500000  drift=6.88e-16  solve=0.042 ms
     -> 判据: 细档更小=True (比值 0.4008), 两档均<1e-8=False => PASS
-    half-k64  N=  64  RMSE=8.575264e-03  peaks=[32, 33]  Tmax=0.234375000000  drift=2.22e-16  solve=0.029 ms
-    half-k64  N= 128  RMSE=3.437056e-03  peaks=[32, 33]  Tmax=0.226562500000  drift=6.88e-16  solve=0.043 ms
+    half-k64  N=  64  RMSE=8.575264e-03  peaks=[32, 33]  Tmax=0.234375000000  drift=2.22e-16  solve=0.030 ms
+    half-k64  N= 128  RMSE=3.437056e-03  peaks=[32, 33]  Tmax=0.226562500000  drift=6.88e-16  solve=0.044 ms
     -> 判据: 细档更小=True (比值 0.4008), 两档均<1e-8=False => PASS
 
 [2] RSS 限额：(0.25,0.25) k=32 N=65536
-    求解器 VmHWM 峰值 RSS = 5216 KiB = 5.09 MiB（求解器镜像自身，主判据）
-    getrusage ru_maxrss   = 17152 KiB = 16.75 MiB（含 Python fork 启动窗口，保守口径）
-    RUSAGE_CHILDREN.ru_maxrss = 17152 KiB（父进程交叉核对）
+    求解器 VmHWM 峰值 RSS = 5120 KiB = 5.00 MiB（求解器镜像自身，主判据）
+    getrusage ru_maxrss   = 18048 KiB = 17.62 MiB（含 Python fork 启动窗口，保守口径）
+    RUSAGE_CHILDREN.ru_maxrss = 18048 KiB（父进程交叉核对）
     限额 32 MiB = 32768 KiB
-    peaks=[0, 32] Tmax=0.125000000000 solve=19.26 ms drift=1.22e-12
+    peaks=[0, 32] Tmax=0.125000000000 solve=19.19 ms drift=1.22e-12
     -> RSS 判据 PASS（VmHWM 与保守 ru_maxrss 均 < 32 MiB）
 
 [3] 可复现：三组样例 A/B/C 交替各跑 10 轮（共 30 个进程）
-    A_0.24_0.22_k0             fp=9c7d4b03d3f7c30d peaks=[0, 1] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.043ms 最大漂移=6.88e-16 => PASS
-    B_0.24_0.22_k64            fp=eac5c5b3cebafe62 peaks=[32, 33] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.046ms 最大漂移=6.88e-16 => PASS
-    C_0.25_0.25_k32_N65536     fp=39c0931ea49e5486 peaks=[0, 32] 曲线逐位一致=True 峰位一致=True 耗时中位数=19.274ms 最大漂移=1.22e-12 => PASS
+    A_0.24_0.22_k0             fp=9c7d4b03d3f7c30d peaks=[0, 1] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.042ms 最大漂移=6.88e-16 => PASS
+    B_0.24_0.22_k64            fp=eac5c5b3cebafe62 peaks=[32, 33] 曲线逐位一致=True 峰位一致=True 耗时中位数=0.045ms 最大漂移=6.88e-16 => PASS
+    C_0.25_0.25_k32_N65536     fp=39c0931ea49e5486 peaks=[0, 32] 曲线逐位一致=True 峰位一致=True 耗时中位数=19.264ms 最大漂移=1.22e-12 => PASS
     30 次交替求解总墙钟 0.28 s（含进程启动与 JSON 序列化）
 
 [4] 错误契约与输入校验
@@ -71,5 +103,30 @@ Python: 3.11.2  平台: Linux x86_64
     [PASS] N 超上限: code=INVALID_REQUEST msg=采样数 N 必须是 64～65536 之间的 2 的幂
     [PASS] 畸形 JSON 返回结构化错误
 
+[5] 热学解析例收敛：r1=0.24,r2=0.31,k=0,j=32(半周期),t_on=t_off=0.1
+    N=  64  C++峰=0.3815004273  解析峰=0.3744610135  误差=7.039e-03  热点i=7(u=0.10938)  与独立网格实现差=4.44e-16
+    N= 128  C++峰=0.3761302735  解析峰=0.3744610135  误差=1.669e-03  热点i=15(u=0.11719)  与独立网格实现差=5.00e-16
+    -> 判据: 128误差<64误差=True（比值 0.2371）, 两档均<1e-8=False => PASS
+    [附加] w=0.31 N=64: C++=0.4200284420 解析=0.4189193485 err=1.109e-03 网格对照差=1.67e-16
+    [附加] w=0.31 N=128: C++=0.4201873442 解析=0.4189193485 err=1.268e-03 网格对照差=5.00e-16
+
+[6] 热学 65536 点复现：L=0.105 与 L=0.10 交替各 5 次（共 10 个进程）
+    L=0.105 status=OK                   k=158  M=0.1049760792 (解析 0.1049758542, 差 2.2e-07)
+           5 次指纹一致=True fp=4f592f5430210e73 VmHWM 最大=7612 KiB (7.43 MiB) => PASS
+    L=0.1   status=NO_QUALIFYING_OFF    k=-1   M=0.1006549248 (解析 0.1006547842, 差 1.4e-07)
+           5 次指纹一致=True fp=c41a00bac703ac4d VmHWM 最大=7556 KiB (7.38 MiB) => PASS
+
+[7] 热学输入校验契约
+    [PASS] t_on 过小: code=INVALID_REQUEST
+    [PASS] t_on 过大: code=INVALID_REQUEST
+    [PASS] shift_j=64: code=INVALID_REQUEST
+    [PASS] shift_j=-1: code=INVALID_REQUEST
+    [PASS] shift_j 小数: code=INVALID_REQUEST
+    [PASS] limit=0: code=INVALID_REQUEST
+    [PASS] limit 负: code=INVALID_REQUEST
+    [PASS] N 非幂: code=INVALID_REQUEST
+    [PASS] r1 越界: code=INVALID_REQUEST
+    [PASS] gear 越界: code=INVALID_REQUEST
+
 ================ SELFTEST PASS ================
-全部条款通过，总耗时 0.36 s；报告: /workspace/build/selftest-report.json
+全部条款通过，总耗时 28.0 s；报告: /workspace/build/selftest-report.json

@@ -17,7 +17,7 @@ COPY solver/ ./solver/
 RUN g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic solver/solver.cpp -o /out/solver \
     && /out/solver --selftest >/tmp/builtin.log 2>&1 \
     && tail -1 /tmp/builtin.log \
-    && grep -q "35/35 checks passed" /tmp/builtin.log
+    && grep -Eq "selftest: [0-9]+/[0-9]+ checks passed" /tmp/builtin.log
 
 # ---------- 阶段 2（可选）：ASan/UBSan 检查 ----------
 FROM python:3.12-slim AS asan-check

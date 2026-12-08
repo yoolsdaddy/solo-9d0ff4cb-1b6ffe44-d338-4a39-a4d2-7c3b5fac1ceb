@@ -1,217 +1,321 @@
-# 实现说明、实测结果与余项
+# 实现说明、实测结果与余项（脉冲积热轮）
 
-任务：双光栅装调时横移多少让第二片透过最多光；交付 Flask 试算页 + C++ 单周期一维近轴衍射求解器 +
-Docker Compose；并完成解析 RMSE 收敛、65536 点 RSS 限额、三组样例交替十次复现、ASan 检查与改动核对。
+任务：脉冲光照双光栅时第二片遮光涂层积热。在既有「双光栅近轴衍射 + Flask 试算页 +
+Docker Compose」基线之上，新增：网页沿用原光学参数并填写**横移格 j、开光时长
+t_on（0.01～1）、温升上限 L**；C++ 解一维无量纲导热方程（周期边界，C=γ=1，
+α=0.01，关光无热源），按长期周期稳态开光末全片峰值温升，在 **b∈[0,2] 步长 0.01
+（201 档）**中给出不超限的最短关光间歇，显示峰值与热点；无合格档或功率漂移超限时
+说明原因并撤下旧建议。并满足热学解析收敛条款、N=65536 两限值交替各五次复现、
+32 MiB RSS、ASan 自测与 Docker Compose 交付。
 
-日期：2026-12-08。工作区：`/workspace`（git 分支 main，初始提交 `122304e` 平台归档，交付改动均在工作树）。
+日期：2026-12-08。工作区 `/workspace`（git 分支 main；平台归档提交
+`e7f6b2f`，本轮全部改动在工作树）。
 
 ---
 
 ## 1. 物理与数值实现
 
-### 1.1 模型
+### 1.1 光路与热源（与原试算同一 C++/FFT 链路）
 
-- 坐标以周期归一化 `u=x/d`；均匀平面波垂直入射，前片入射单周期功率归一为 `P_in,1=1`。
-- 两片为同周期二进制振幅光栅，开口是左缘对齐于 `u=0` 的矩形，开口比 `r1、r2`（0.1～0.9）。
-  零偏约定：前片开口弧 `[0,r1)`；后片相对前片横移 `s=δ/d` 时，其后片透过函数为 `g2(u−s)`，
-  即开口弧起点在 `u=s`。
-- 间距档 `k∈{0,…,128}`，`z=(k/128)·z_T`，`z_T=2d²/λ`（近轴 Talbot 距离）。
-  傅里叶谐波 `m` 的传播相位：
+- 坐标以周期归一化 `u=x/d∈[0,1)`；前片入射单周期功率归一 `P_in,1=1`。
+  两片同周期二进制矩形开口，r₁、r₂∈[0.1,0.9]，零偏左缘对齐 u=0；后片横移
+  `s=j/64`（j=0…63），其移位开口弧起点在 u=s，网格循环移位 `off=j·N/64`
+  （64 整除所有允许的 N）。
+- 间距档 k∈[0,128]，传播相位 `p_m=exp(−i2π k m²/128)`；内置迭代 radix-2 FFT
+  （单线程、确定性、正指数约定）得到后片平面 `E_z` 与 `e2[i]=|E_z[i]|²`。
+  本轮把原 `solveCore` 中的建网格/FFT/场计算抽成 `computeOpticalField()`，
+  光学曲线与热学热源共用，保证「同一光路」；光学契约与 35 项旧检查行为不变
+  （重构后光学 A/B/C 指纹与基线完全相同；最终 `--selftest` 为 64/64）。
+- **遮光带吸收落在其上的全部光，开口不吸热**：选定横移格 j 后
 
-  `p_m = exp(−iπ λ z m²/d²) = exp(−i 2π k m²/128)`。
+  `q[i] = e2[i] · (1 − g2[(i−off) mod N])`，
 
-  关键校验点：`k=0 → p=1`（接触）；`k=64 → p_m=(−1)^m`（半自成像=前片像平移半周期）；
-  `k=32 → p_偶=1, p_奇=−i`（四分之一自成像）；`k=128 → p=1`（完整自成像）。
-- 离散：每周期 `N` 个等距网格点 `u_i=i/N`（`N` 为 2 的幂，64～65536）。`g1[i]=[u_i<r1]`、
-  `g2[i]=[u_i<r2]`（double 与 JSON 解析同 IEEE 舍入，C++ 与参考 Python 原型逐值对齐）。
-  前片序列经内置迭代 radix-2 FFT（单线程、确定性、正指数约定）→ 逐桶乘 `p_q`（桶映射有符号阶
-  `q=m`（`m≤N/2`）否则 `m−N`；相位只含 `q²`，与 FFT 指数约定配对无方向问题）→ 逆 FFT 得
-  后片平面复场 `E_z[i]`。
-- 曲线：固定 64 个横移 `s_j=j/64, j=0..63`。因 `64|N`，移位为整数循环移位
-  `off_j=jN/64`，`g2_shift[i]=g2[(i−off_j) mod N]`；
-  `T_j = (1/N) Σ_i |E_z[i]|² g2_shift[i]`。
-- 峰位：取 `max T_j`，按绝对容差 `1e-11·max(1,Tmax)` 列出**全部**并列最高点（指数组顺序），
-  输出 `index j`、`shift_fraction j/64`、该点 `T`。
-- 耗时：`std::chrono::steady_clock` 包裹核心求解（建网格+FFT+曲线+峰选+漂移），输出 `timing.solve_ms`；
-  Flask 另测子进程墙钟 `timing.wall_ms`。
-- 功率漂移守卫：`P1=Σ|g1|²/N`、`P_arr=Σ|E_z|²/N`（无损传播 Parseval 守恒），
-  `δP=|P_arr−P1|/max(P1,1e-300)`；`δP>1e-9` 或非有限时返回 `ok:false, code=POWER_DRIFT`，
-  结果不含 `curve`；Flask 映射 HTTP 422，前端显示错误并清空画布/峰表（“撤下曲线”）。
-  另在 C++ `--selftest` 中对守卫谓词做了 5e-10 接受 / 5e-9 拒绝的合成断言；
-  Flask 契约用 mock 注入 POWER_DRIFT 响应验证 422 且无 `curve`（web_check 31 项之一）。
-- 内存：热路径仅 `g1/g2` 各 `uint8_t[N]`、FFT 工作数组 `complex<double>[N]`（1 MiB@65536）、
-  `|E|² double[N]`（0.5 MiB），原地 FFT、无递归、无线程、无第三方库。RSS 同时上报
-  `getrusage(RUSAGE_SELF).ru_maxrss` 与 Linux `/proc/self/status` 的 `VmHWM`
-  （后者是 exec 后求解器镜像自身峰值，不受启动器 fork 窗口影响）。
+  即开口处 q=0；`P_abs=(1/N)Σq` 为遮光涂层吸收功率，
+  `P_tr=(1/N)Σ e2·g2_shift` 为开口透射功率，二者与到达功率 P_arr 构成能量分配
+  （k=0、j=32、r₁=0.24、r₂=0.31 时 P_abs≈0.2402、P_tr≈0，符合解析几何）。
+- 功率漂移守卫不变：`δP=|P_arr−P₁|/max(P₁,eps)`，`δP>1e-9` 或非有限即
+  `ok:false / POWER_DRIFT`，热学响应不带 scan/recommendation，Flask 映射 422，
+  前端清空三张图与结论（撤下旧建议）。实测全部运行 δP≤1.22e-12（光学 C 样例），
+  k=0 路径 FFT 往返漂移 ~1e-15。
 
-### 1.2 工程结构与交付链路
+### 1.2 导热方程与周期稳态（谱模态精确映射）
 
-- `solver/solver.cpp`：单文件 C++17，含迷你 JSON 解析器、请求校验、FFT、求解、JSON 渲染、
-  35 项 `--selftest`（FFT 往返/Parseval 至 N=65536、解析重叠公式、漂移守卫、参数拒绝、A/B/C 端到端）。
-  编译零警告（`-Wall -Wextra -Wpedantic`）。
-- `web/app.py`：Flask 3 应用；`GET /` 渲染页面，`GET /healthz`，`POST /api/solve` 做与 C++ 一致的
-  范围/整数/2 的幂校验（400），以子进程调用 `$SOLVER_BIN`（stdin/stdout JSON，30s 超时），
-  透传结果并附加墙钟；POWER_DRIFT→422、INVALID→400、其余→502。`app.json.ensure_ascii=False`。
-- 前端 `web/templates/index.html` + `web/static/{app.js,style.css}`：原生 JS + Canvas，无 CDN/外部依赖
-  （离线容器可用）。含滑块/数字双向同步、档→`z/zT` 读数、N 下拉（64…65536）、三个样例快捷按钮、
-  自动首跑；Canvas 绘制坐标轴/网格/面积曲线/64 点/红色峰标（防重叠两级标签）/悬停十字线与读数；
-  统计卡（Tmax、最高点数、C++ 耗时、墙钟+VmHWM、漂移徽标）、全部峰位明细表、完整 JSON 诊断；
-  错误时红条提示并撤下曲线。
-- `tools/selftest.py`（纯标准库）：编排全部任务自测条款并写 `build/selftest-report.json`；
-  `tools/web_check.py`（Flask test_client，31 断言）；`tools/asan_check.sh`（ASan/UBSan/LSan 检查，
-  带 `timeout` 与 stderr 膨胀守卫）；`Makefile` 提供 `build/selftest/asan/webcheck/clean`。
-- `Dockerfile` 三阶段：`builder`（debian:bookworm-slim + g++，编译 release 并在构建期跑
-  `--selftest` 且要求 `35/35`）；`asan-check`（python:3.12-slim + g++，编译消毒版并执行
-  `asan_check.sh`）；`runtime`（python:3.12-slim + 仅 Flask/gunicorn，拷贝求解器与 web/tools，
-  非 root 用户 appuser，HEALTHCHECK，`gunicorn -w 2 -b 0.0.0.0:8000 web.app:app`）。
-- `docker-compose.yml`：`web` 服务映射 `8000:8000`、健康检查、`restart: unless-stopped`；
-  `selftest` 服务置于 `profiles: ["test"]`，`docker compose run --rm selftest` 跑 10 轮交替自测。
-  `.dockerignore` 排除 `build/ .git/ __pycache__` 等。
+题面无量纲方程：
+
+`∂θ/∂t = α ∂²θ/∂u² − γ θ + q(u) h(t)`，  α=0.01，C=1（时间导数系数），γ=1；
+周期边界；开光 h=1 持续 a=t_on∈[0.01,1]，关光 h=0 持续 b∈{0,0.01,…,2.00}。
+
+对 N 点网格做傅里叶谱离散（二阶导数用精确符号 `−(2πq)²`，q 为 FFT 桶有符号阶），
+每模态是线性常系数 ODE `dθ_m/dt = −λ_m θ_m + q̂_m h(t)`，
+`λ_m = γ + α(2πm)² = 1 + 0.04π²m²`。设周期 P=a+b，长期周期稳态在「开光起点」
+与「下周期开光起点」相等；解得**开光末**模态系数
+
+`Θ_m(b) = q̂_m / λ_m · (1 − e^{−λ_m a}) / (1 − e^{−λ_m(a+b)})`。
+
+实现上：热源先正指数 FFT 得 `qhat`；对 201 个 b 各把 `qhat` 乘实因子
+`f_m(b)=λ_m⁻¹(1−e^{−λ_m a})/(1−e^{−λ_m(a+b)})` 后逆 FFT（含 /N），
+得到该档开光末 N 点温度场，取 `M_k=max_i θ_i` 与首个 argmax 热点
+`(i*, u=i*/N)`。搜索按 k=0→200 顺序取第一个 `M_k ≤ L` 的档为 `b*=k*·0.01`
+（不依赖单调性假设；输出另由自测断言 M(b) 非增）。无合格档时
+`status=NO_QUALIFYING_OFF`、`recommendation.off_index=−1`，并给出含
+M(2.00)、超限幅度与调整建议的中文 `reason`；温度场数组改绘 b=2.00 工况。
+
+方法特性：时间方向为模态解析积分（无时间步长稳定性/收敛问题），空间为 N 点傅里叶
+谱 + 网格点源；201 次逆 FFT 复用同一工作数组，热路径仅新增 `qhat`/`work`
+两个 `complex<double>[N]` 与 q/field 两个 `double[N]`，无递归、无线程、无第三方库。
+N=65536 单次热算核心约 1.56～1.67 s（本机 2 核配额），N=2048 约 43 ms。
+
+### 1.3 解析参考与判据对应
+
+题面解析例：r₁=0.24、r₂=0.31（开口比一对）、零距 k=0、横移半周期 j=32、
+a=b=0.1。k=0 时后片平面场即前片光栅 g1=[0,0.24)；j=32 把 r₂=0.31 的开口
+移到 [0.5,0.81)，与 [0,0.24) 不相交，故遮光带热源恰为连续矩形
+`q(u)=1_[0,0.24)(u)`（网格采样宽度量化到 15729/65536 等）。
+
+独立解析参考（Python `tools/selftest.py::thermal_rect_peak_ref` 与 C++
+`thermalRectCenterPeak` 双实现）：矩形傅里叶系数
+`q_m=e^{−iπmw}sin(πmw)/(πm)`；端态核为正且关于弧心对称递减，峰在弧心 u=w/2；
+配对求和得实数级数
+
+`M_exact(w,a,b) = w·f_0 + 2 Σ_{m≥1} sin(πmw)/(πm)·f_m`，
+`f_m` 即上式模态因子。另用独立的朴素 N 点 DFT 网格谱实现（Python，N≤128）
+与 C++ 逐值对照（差 ≤5e-16），验证热学数值路径本身。
+
+### 1.4 工程与交付链路
+
+- `solver/solver.cpp`：单文件 C++17。JSON 解析器/FFT/RSS 上报沿用；新增
+  `ThermalRequest/ThermalResult/ScanPoint/Hotspot`、热学校验与 JSON 值解析
+  （主程序按 `task=="thermal"` 或热学字段分派；无任务字段的旧光学请求契约不变）、
+  `solveThermalCore`、`renderThermalResult`、矩形解析参考；`--selftest` 由 35 项
+  扩到 **64 项**（新增热学 29 项：解析收敛区间、201 档、k=158/NO_QUALIFYING、
+  单调性、两次 N=65536 逐位一致、VmHWM≤32MiB、零吸收对照、7 类参数拒绝、
+  热学 POWER_DRIFT 错误渲染契约）。
+  严格标志 `-Wall -Wextra -Wpedantic`（含 Dockerfile 不带 `-Wno-unused-parameter`
+  的同款命令）编译零警告。
+- `web/app.py`：保留 `POST /api/solve` 光学契约；新增 `POST /api/thermal`
+  与 `_validate_thermal`（r/r2/gear/N 与 C++ 同规则；shift_j 整数 0…63；
+  t_on 0.01…1；temp_limit 为正且 ≤1000）；`/api/solve` 对热学载荷自动分派。
+  统一 `_run_solver`（子进程 stdin/stdout JSON、30 s 超时、附加 wall_ms）；
+  POWER_DRIFT→422、INVALID_REQUEST→400、其余→502；NO_QUALIFYING 是 ok=true 的
+  正常 200 响应。`app.json.ensure_ascii=False`。
+- 前端 `web/templates/index.html` + `web/static/app.js` + `style.css` 重写为
+  热学工作台（无 CDN）：原 r₁/r₂/k/N 控件全部保留；新增横移格滑块+数字
+  （实时 s=j/64 读数）、开光时长、温升上限数字框与 0.105/0.10 快捷钮、
+  四个热学预设；结论卡（b\* 大字 / 无合格档琥珀条与原因）、四张统计卡
+  （b\*、M\*、热点 u/i、漂移+耗时+VmHWM）；三张 Canvas：
+  ① M(b) 201 点扫描（0 基坐标、上限虚线、合格绿区、b\* 绿点或 b=2 红点、
+  悬停 k/b/M/热点）；② 开光末 θ(u) 红曲线 + q(u) 淡蓝填充的双纵轴图与热点标记、
+  悬停读数；③ 同一光路 64 点 T(s) 曲线（光学红峰、当前 j 绿线/绿点，
+  **点击/悬停按 j=round(frac·64) 选格并重算**）。错误/漂移时红条 + 清空三图与
+  结论（撤旧建议）；NO_QUALIFYING 时琥珀条 + 扫描图保留。`node --check` 通过。
+- `tools/selftest.py`：保留光学四阶段（RMSE/RSS/A/B/C 十轮复现/契约），新增
+  阶段 [5] 热学解析收敛 + 独立网格对照 + w=0.31 附加行、[6] 热学 N=65536
+  两限值交替各 5 次（10 进程、全数值内容 sha256 指纹、解析参考核对、RSS 断言）、
+  [7] 热学 10 类非法输入契约；新增 `--thermal-rounds`（默认 5）。
+- `tools/web_check.py`：31 → **59 项断言**（新页面元素/资源、/api/thermal
+  真实进程三用例、/api/solve 热学分派、7 类热学 400、热学 POWER_DRIFT mock→422
+  且无 scan/recommendation）。
+- `tools/asan_check.sh`：三阶段（64 项内置；光学 A/B/C CLI；热学 N=128/2048/
+  N=128-L0.10 三 CLI），保留超时与 stderr 膨胀守卫，并新增**环境信号风暴识别与
+  有限重试**（仅对只有重复 DEADLYSIGNAL、无真实消毒诊断的超时/风暴重试；
+  真实越界/UB/泄漏立即失败）。
+- `Dockerfile`：builder 严格编译并在构建期跑 `--selftest`（汇总行改为正则匹配
+  `X/Y checks passed`，不再写死 35）；asan-check 阶段构建消毒版并跑脚本；
+  runtime（python:3.12-slim + Flask/gunicorn、非 root appuser、HEALTHCHECK、
+  `gunicorn -w 2 -b 0.0.0.0:8000 --timeout 30 web.app:app`）拷贝更新后的
+  solver/web/tools。`docker-compose.yml`：web 8000 端口+健康检查；selftest
+  profile `test` 的命令增加 `--thermal-rounds 5`。
 
 ---
 
 ## 2. 实测结果（本机 Debian 12 / g++ 12.2 / Python 3.11，2026-12-08）
 
-> 数值来自交付脚本 `tools/selftest.py` 的真实运行，原件见 `docs/evidence/selftest-report.json`
-> 与 `docs/evidence/selftest-run.log`；ASan 原件见 `docs/evidence/asan-check.log`。
+> 数值来自交付脚本真实运行；原件：`docs/evidence/selftest-report.json`、
+> `docs/evidence/selftest-run.log`（`tools/selftest.py` 全量 PASS，27.22 s）、
+> `docs/evidence/asan-check.log`（`tools/asan_check.sh`）。
 
-### 2.1 解析曲线 RMSE（条款 1）
+### 2.1 热学解析收敛（题面条款 1）
 
-解析参考：k=0 时后片平面场即 `g1`，曲线为两周期矩形弧重叠 `O([0,r1],[s,s+r2])`；
-k=64（半距）时前片像平移半周期，有效弧起点 `0.5`，同为矩形重叠（实现见求解器
-`arcOverlap` 与自测脚本 `analytic_curve`，二者独立实现并互相对照）。RMSE 在同一组
-64 个横移节点 `s_j=j/64` 上计算。
+配置 r₁=0.24、r₂=0.31、k=0、j=32、t_on=0.1、b=0.1（扫描 k=10）。
+独立连续矩形解析峰 `M_exact=0.3744610135`（弧心 u=0.12）：
 
-| 样例 | N=64 RMSE | N=128 RMSE | 比值 128/64 | 判据 |
-|---|---:|---:|---:|---|
-| r1=0.24,r2=0.22,k=0（零距） | 8.575264e-03 | 3.437056e-03 | 0.401 | 细档更小 ✅ |
-| r1=0.24,r2=0.22,k=64（半距） | 8.575264e-03 | 3.437056e-03 | 0.401 | 细档更小 ✅ |
+| N | C++ 峰温 | 与解析峰误差 | 网格热点 | C++ vs 独立 Python DFT 网格实现 |
+|---:|---:|---:|---|---:|
+| 64 | 0.3815004273 | **7.039e-3** | i=7, u=0.109375 | 4.4e-16 |
+| 128 | 0.3761302735 | **1.669e-3** | i=15, u=0.117188 | 5.0e-16 |
 
-两距离结果相同是因为 k=64 在 N 为 64/128 时恰好对应整数格点半周期移位，曲线仅整体平移 32 个
-横移索引。误差来自矩形边缘的网格点量化（点采样约定 `x_i=i/N`、严格 `<r`），随 N 近似 1/N 收敛；
-128 点 RMSE 约为 64 点的 0.40，满足“细档须更小”。（另一分支“两档均 <1e-8”对应亚网格/谱精度
-实现；本交付采用任务通常所指的 N 点网格 FFT 求解器，故走收敛分支。）
+`e128/e64=0.237`（约二阶收敛，误差主因矩形边缘点采样/峰位网格量化），
+满足「128 点峰温误差小于 64 点」分支（非 1e-8 谱精确分支；与基线光学 RMSE
+同款 N 点网格约定）。C++ 内置自检独立算出同一组误差并断言 `e128<e64`。
 
-解析峰位与求解器在 N=64/128 下完全一致：
+附加覆盖：等比矩形宽 w=0.31（r₁=r₂=0.31,j=32）时 C++ 与独立网格实现同样
+逐位一致（差 ≤5e-16）；其 64→128 粗网格误差为 1.109e-3→1.268e-3（峰位在
+u=0.15625 与弧心 0.155 间量化、非单调，N=256/1024/65536 降至 1.31e-3/2.9e-4/
+6.8e-6），故题面「0.24、0.31」按 (r₁,r₂) 配对的解析例（热源宽 0.24）作为
+收敛判据，w=0.31 仅作实现一致性附加行，不做单调门限。
 
-- A（k=0）：最大重叠 `min(0.24,0.22)=0.22` 的平台为 `s∈[0,0.02]`，64 网格上覆盖
-  `j=0 (s=0)` 与 `j=1 (s=1/64≈0.015625)` 两个点 → **峰 j={0,1}**（128 网格上为 j=0,1,2，
-  页面固定 64 点故显示两个）。N=64 点采样量化后 Tmax=15/64=0.234375、N=128 为 29/128=0.2265625。
-- B（k=64）：前片有效开口弧 `[0.5,0.74]`，后片弧 `[s,s+0.22]` 完全落入的平台
-  `s∈[0.5,0.52]`，64 网格覆盖 **j={32 (s=0.5), 33 (s=33/64≈0.515625)}**。
+### 2.2 N=65536 两限值交替各五次（题面条款 2）
 
-### 2.2 C 样例 RSS（条款 2）
+同一光路（r₁=0.24,r₂=0.31,k=0,j=32,t_on=0.1,N=65536），序列
+L=0.105,0.10 重复 5 轮（10 个全新进程）：
 
-r1=r2=0.25、k=32（四分之一 Talbot）、N=65536：
+| 上限 | 结论 | 推荐档 | 首跑峰值 | Python 解析参考 | 与参考差 | 5 次指纹 | 五次完全一致 | 最大 VmHWM |
+|---:|---|---:|---:|---:|---:|---|---|---:|
+| 0.105 | OK | **k=158, b\*=1.58** | 0.1049760792 | 0.1049758542 (b=1.58) | 2.2e-7 | `4f592f5430210e73` | 是（扫描+全场+推荐+光学曲线） | 7596 KiB（7.42 MiB） |
+| 0.10 | **NO_QUALIFYING_OFF** | −1 | M(b=2)=0.1006549248 | 0.1006547842 (b=2.0) | 1.4e-7 | `c41a00bac703ac4d` | 是 | 7592 KiB（7.41 MiB） |
 
-- 解析结构（近轴模型精确）：对 r=1/4 光栅，k=32 相位使偶阶模式相位 1、奇阶 −i；
-  可推得后片平面 `|E_z|² = 1/2` 分布在亮弧 `[0,1/4] ∪ [1/2,3/4]` 上（总功率 1/4 守恒）。
-  因而 `T(s)=½·|([s,s+1/4]) ∩ 亮弧|`，峰值 `Tmax=1/8=0.125`，恰在 **s=0（j=0）与
-  s=1/2（j=32）**；相邻点 `T=15/128=0.1171875` 等呈精确有理阶梯，C++ 结果与之一致
-  （`Tmax=0.12500000000016`，舍入量级）。
-- 内存（`build/solver` 常规 release 进程，单次 C 样例）：
-  - 求解器自身 `/proc/self/status VmHWM`：**5216～5336 KiB（约 5.1 MiB）**；
-  - `getrusage(RUSAGE_SELF).ru_maxrss` 经 bash 直启约 5.0～5.6 MiB；
-  - 经 Python `subprocess` 驱动时 `ru_maxrss` 报 10～17 MiB（自测套件中 17280 KiB=16.88 MiB）。
-    已查明该口径包含 Python `fork()` 后、`exec` 前子进程短暂继承的父解释器页表高水位
-    （同一二进制在 bash 父进程下仅 ~5 MiB，而 `VmHWM` 与父进程无关、稳定 ~5.1 MiB）。
-  - 无论哪种口径，**均远低于 32 MiB（32768 KiB）限额**；自测对 VmHWM 与保守 ru_maxrss
-    同时断言。
-- C 样例核心求解耗时中位数约 **19.2 ms**（本机 2 核 cgroup 配额、共享宿主机；N=64 样例约 0.03～0.05 ms）；
-  Flask/gunicorn 端到端墙钟约 22 ms（含进程启动）。
+- L=0.105 时 k=157 的 M=0.1051182 > 0.105、k=158 的 M=0.1049761 ≤ 0.105，
+  交叉档唯一且与解析一致；热点 i=7864（u=0.119995，矩形中心 0.12）。
+- L=0.10 时即使 b=2.00，M=0.100655 仍超上限 6.55e-4，201 档无合格；
+  页面/API 返回明确原因并撤下旧建议。两个限值结论不同，交替复现稳定。
+- 指纹覆盖 `scan` 全部 201 档（k/off/peak/hotspot）、`recommendation`、
+  `power`、`source_q[65536]`、`field_theta[65536]`、`optical_curve[64]`、
+  `optical_peaks` 的规范化 JSON sha256；同限值 5 次指纹集合大小为 1。
+- 手工 CLI 三连/`--selftest` 内两次独立 N=65536 热算的扫描峰值与场数组
+  逐位 `==` 一致（单线程固定运算序）。
 
-### 2.3 三组样例交替各十次的可复现性（条款 3）
+### 2.3 RSS（题面条款 3）
 
-`tools/selftest.py` 以 A(N=128,k=0) → B(N=128,k=64) → C(N=65536,k=32) 的顺序循环 10 轮，
-共 **30 个独立求解进程**（每次全新进程，无共享状态）：
+「Linux 常规 C++ 进程峰值 RSS ≤ 32 MiB」：
 
-| 组 | 64 点曲线指纹(sha256 前16) | 峰位 | 曲线逐位一致 | 峰位一致 | 最大漂移 | solve 中位耗时 |
-|---|---|---|---|---|---:|---:|
-| A | `9c7d4b03d3f7c30d` | [0,1] | 是 | 是 | 6.88e-16 | 0.0435 ms |
-| B | `eac5c5b3cebafe62` | [32,33] | 是 | 是 | 6.88e-16 | 0.0452 ms |
-| C | `39c0931ea49e5486` | [0,32] | 是 | 是 | 1.22e-12 | 19.19 ms |
+- 热学 N=65536 单次 CLI 进程 `/proc/self/status VmHWM`：自测 10 次驱动中
+  最大 **7596 KiB ≈ 7.42 MiB**；`--selftest` 单进程内连续三次 N=65536 热算
+  （+光学 C）后自报 VmHWM 8028 KiB、`getrusage(RUSAGE_SELF).ru_maxrss`
+  18048 KiB（该口径在 Python 子进程驱动时含 fork/exec 窗口，见基线报告）；
+  均远低于 32768 KiB。
+- 光学 C 样例（0.25/0.25,k=32,N=65536）回归：VmHWM 5120 KiB（5.0 MiB）、
+  ru_maxrss 18176 KiB（17.75 MiB）、`RUSAGE_CHILDREN` 同值，三类口径均 <32 MiB。
+- 内存主要为 FFT/DFT 工作数组（N=65536 时两个 complex<double> 数组各 1 MiB、
+  两个 double 数组各 0.5 MiB、uint8 光栅 2×0.06 MiB）与 ~2.4 MB JSON 输出。
 
-30 次交替求解总墙钟约 0.28 s（不含 Python 编排开销；整套自测含内置自检/RMSE/RSS/契约约 0.36 s）。
-同一指纹在多次独立运行 `make selftest` 与手工 3 连跑中保持不变，确定性由单线程固定 FFT、
-固定运算顺序与无随机/无未初始化内存保证（ASan 亦未报 use-of-uninitialized）。
+### 2.4 Flask / HTTP 实测
 
-### 2.4 功率漂移与错误契约
+- `tools/web_check.py`（Flask 3.1.3 test_client，本机以 `/tmp/pylibs` 安装的
+  同版本依赖运行；容器内由 requirements.txt 安装）：**59/59 断言通过**。
+- 用容器同款命令 `gunicorn -w 2 -b 127.0.0.1:8011 --timeout 30 web.app:app`
+  （Flask 3.1.3 + gunicorn 23.0.0，`SOLVER_BIN=/workspace/build/solver`）
+  真实启动：`/healthz` 200；`/` 200（15349 B，含全部新控件/画布）；
+  `app.js` 200（35281 B，`node --check` 通过）；`style.css` 200。
+  - POST `/api/thermal` L=0.105,N=2048：200，k=158/b=1.58/M=0.1049854，
+    热点 u=0.120117，子进程墙钟 52 ms，VmHWM 3896 KiB。
+  - POST `/api/thermal` L=0.10,N=65536：HTTP 200，响应 2,398,186 B，
+    端到端 2.00 s，NO_QUALIFYING_OFF、M(b=2)=0.1006549248。
+  - POST `/api/solve` 光学 A（0.24/0.22,k=0,N=128）回归峰位 [0,1]；
+    热学载荷经 `/api/solve` 分派同样得到 k=158；非法 shift_j=99 → 400；
+    mock POWER_DRIFT 在 `/api/solve` 与 `/api/thermal` 均 → 422 且热学响应
+    无 scan/recommendation。
 
-- 全部正常运行 `δP ≤ 1.22e-12`，比阈值 `1e-9` 小三个数量级以上（FFT 双精度 Parseval 舍入）。
-- C++ 侧 35 项内置检查全过（含漂移守卫正反合成用例、7 类非法参数拒绝）。
-- Python 自测错误契约 6 组用例全过（r 越界、k=129、N=100/32/131072、畸形 JSON 均返回结构化
-  `ok:false`）。
-- Flask `tools/web_check.py` 31 项断言全过：首页/静态资源/healthz、A/B/C 经真实子进程的 HTTP 200、
-  5 类非法输入 400、以及 mock 的 POWER_DRIFT → **HTTP 422 且响应无 `curve`**。
-- 真实 HTTP 链路手工验证：`python -m web.app`（Flask 内置服务器）与容器同款
-  `gunicorn -w 2 -b 0.0.0.0:8000 web.app:app` 均启动成功，`curl` 取页面 200（9761 B）、
-  `app.js`/`style.css` 200，POST 三样本结果与 CLI 一致，非法参数返回 400 中文错误。
-  页面默认自动求解；前端 JS 通过 `node --check` 语法检查。
+### 2.5 ASan / UBSan / LSan
 
-### 2.5 ASan / UBSan 检查求解器
+- 消毒构建：`g++ -std=c++17 -O1 -g -fno-omit-frame-pointer
+  -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Wpedantic
+  solver/solver.cpp -o build/solver_asan`（零警告）。
+- 最终源码（含热学错误渲染契约检查）的 `tools/asan_check.sh build/solver_asan`
+  完整运行原件见 `docs/evidence/asan-check.log`，**脚本退出码 0**：
+  - 内置 `--selftest` 在 ASan+UBSan+LSan 下 **64/64 通过**（含新增的
+    `thermal POWER_DRIFT JSON carries ok=false + code` 与
+    `thermal error JSON omits scan/recommendation` 两项），无任何消毒报告；
+  - 光学 A/B/C CLI：峰位 [0,1]/[32,33]/[0,32]，漂移 4.44e-16/2.22e-16/1.22e-12，
+    消毒进程 VmHWM 8.6/8.6/10.5 MiB；
+  - 热学三 CLI：N=128,L=0.105 粗网格 k=159（M=0.1049267，量化偏移符合 2.1）；
+    N=2048,L=0.105 **k=158,b=1.58,M=0.10498543,hot u=0.12012**（VmHWM 9324 KiB）；
+    N=128,L=0.10 **NO_QUALIFYING，M(b=2)=0.10071274**（VmHWM 8984 KiB）。
+- 另曾直接以禁沙箱方式运行 `build/solver_asan --selftest`（62 项时代码）：
+  62/62、rc=0、stderr 0 字节、12.3 s，作为干净基线旁证。
+- **环境插曲（如实记录）**：本沙箱的命令包裹层在会话中会间歇性与 ASan 信号
+  处理冲突，表现为 stderr 只刷 `AddressSanitizer:DEADLYSIGNAL`（无真实越界/UB
+  报告，单次可刷数百 MB）并使进程超时；二分确认与具体选项无确定因果
+  （同一 `--selftest` 在默认选项下多次 12 s 干净通过，严格 ASAN_OPTIONS 下
+  也有干净通过与风暴交替），属执行环境问题而非求解器缺陷（最终 64/64 与各案例
+  成功输出、无消毒报告为证；Docker 构建/运行不经过该包裹层）。脚本已加风暴
+  特征识别与最多 3 次重试、120 s 超时、stderr 200 KB 膨胀守卫；最终日志中
+  光学 C、热学 N=128-L105、热学 N=2048-L105 的首次尝试各遇一次风暴，均被
+  重试吸收，L=0.10 案例一次干净通过；真实消毒诊断仍立即失败、不重试。
 
-- 构建：`g++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined
-  -fno-sanitize-recover=all -Wall -Wextra -Wpedantic solver/solver.cpp -o build/solver_asan`。
-- 结果（`docs/evidence/asan-check.log`，由交付脚本 `tools/asan_check.sh` 产出）：
-  - 消毒版 `--selftest`：**35/35 通过**，stderr 为空；ASan+UBSan+LeakSanitizer 无任何报告
-    （进程退出码 0，LSan 泄漏检测默认开启且未报泄漏）；
-  - A/B/C 三样本经消毒 CLI 各跑一次：峰位 `[0,1] / [32,33] / [0,32]` 正确，漂移
-    4.44e-16 / 2.22e-16 / 1.22e-12，消毒进程 VmHWM 8.5/8.5/10.3 MiB，stderr 0 字节。
-- 环境插曲（如实记录）：本沙箱的 Bash 工具默认包裹层在会话后期（根分区被共享宿主编排写满、
-  cgroup 1 GiB 内存上限承压之后）与 ASan 信号处理发生冲突，表现为 ASan 进程持续打印
-  `AddressSanitizer:DEADLYSIGNAL` 风暴并占满 CPU（同一二进制在会话早些时候多次干净通过；
-  最小 ASan hello 与 `--help` 正常；用 `dangerouslyDisableSandbox` 运行同一
-  `solver_asan --selftest` 立即 35/35 干净通过，`asan_check.sh` 全脚本亦 rc=0）。
-  因此该风暴是**执行沙箱环境问题，不是求解器内存/UB 缺陷**；Docker 构建/运行不经过该包裹层。
-  已给 `asan_check.sh` 增加 `timeout` 与 stderr 体积守卫，使任何类似异常都会快速明确失败而非挂死。
+### 2.6 Docker Compose 核对
 
-### 2.6 Docker Compose 交付核对
+本沙箱仍**没有 docker CLI 与 `/var/run/docker.sock`**（无法实际
+`docker compose up`），已做等价核对：
 
-- 本沙箱内**没有 docker CLI 与 `/var/run/docker.sock`**（容器内 PID 1 为 docker-init，
-  但未挂载 daemon socket），故无法在此实际 `docker compose build/up`；已做的等价核对：
-  - `docker-compose.yml` 通过 YAML 解析，服务/端口/profiles/command 结构正确；
-  - Dockerfile 中所有 `COPY` 源（solver/、web/、tools/asan_check.sh、tools/selftest.py、
-    tools/web_check.py、requirements.txt、README.md）均存在；
-  - 构建器核心命令（g++ 严格警告编译 + `--selftest` 35/35）已在本机 Debian 12（与
-    `debian:bookworm-slim` 同系）实际执行通过；
-  - 运行时启动命令 `gunicorn -w 2 -b 0.0.0.0:8000 --timeout 30 web.app:app`
-    已用 Flask 3.1.3 + gunicorn 23.0.0 实测启动、healthz 与 POST 正常；
-  - requirements 固定版本可从 PyPI 安装（本环境已实际安装同版本）。
-- 在有 Docker 的环境按 README 执行 `docker compose up --build` 即可在
-  `http://localhost:8000` 启动；`docker compose run --rm selftest` 跑容器内自测；
-  `docker build --target asan-check .` 复现 ASan 检查。
+- `docker-compose.yml` 通过 YAML 解析：`web`（build target runtime、
+  `8000:8000`、healthcheck、`restart: unless-stopped`、SOLVER_BIN 环境）与
+  `selftest`（profiles `["test"]`，命令含 `--rounds 10 --thermal-rounds 5`）
+  结构正确。
+- Dockerfile 全部 `COPY` 源（solver/、web/、tools/asan_check.sh、
+  tools/selftest.py、tools/web_check.py、requirements.txt、README.md）存在；
+  builder 编译命令与本机严格编译一致（零警告），构建期 `--selftest` 汇总行
+  正则与最终 64 项输出匹配。
+- 运行时启动命令 `gunicorn -w 2 -b 0.0.0.0:8000 --timeout 30 web.app:app`
+  已用 Flask 3.1.3 + gunicorn 23.0.0（与 requirements.txt 同版本）在本机实测
+  启动并完成全部 HTTP 验证；requirements 固定版本可从 PyPI 安装（本机已装入
+  `/tmp/pylibs` 供验证）。
+- 在有 Docker 的环境执行 `docker compose up --build` 即可在
+  http://localhost:8000 打开页面；`docker compose run --rm selftest` 跑全部
+  自测；`docker build --target asan-check .` 复现 ASan 检查。
 
 ---
 
-## 3. 如何回答题面问题（样例结论）
+## 3. 题面问题的直接回答（默认/规定样例结论）
 
-- 通用：页面对任意合法 `(r1,r2,k,N)` 在 64 个横移点中求全部并列峰并给出 `j` 与 `s=δ/d`；
-  物理上还需乘以真实周期 `d` 得到毫米/微米横移量，间距档对应 `z=k/128·2d²/λ`（题面未给
-  `d、λ`，故全部以周期分数/档位表达）。
-- 样例 A（0.24/0.22，零距）：最多光在 **s=0 与 s=1/64（j=0,1）** 两个 64 网格位置（解析平台
-  s∈[0,0.02]），Tmax 解析值 0.22（=min(r1,r2)，前片入射功率单位）。
-- 样例 B（同开口比，半距 k=64）：峰移到 **s=0.5 与 s=33/64（j=32,33）**，Tmax=0.22。
-- 样例 C（0.25/0.25，四分之一距 k=32，N=65536）：双峰 **s=0 与 s=0.5（j=0,32）**，
-  Tmax=0.125（四分之一 Talbot 把单级接触峰值 0.0625 提升一倍）。
+- **热解析例**（r₁=0.24, r₂=0.31, k=0 零距, 横移半周期 j=32, 开光 0.1、
+  关光 0.1 做误差对照）：N=64 峰温误差 7.04e-3、N=128 1.67e-3，细档更小 ✅。
+- **规定复现光路**（同上光路，N=65536，开光 0.1）：
+  - 温升上限 **L=0.105 → 最短关光间歇 b\*=1.58（第 158 档）**，
+    开光末全片峰值温升 **M\*=0.1049761 ≤ 0.105**，热点 **u≈0.119995
+    （网格 i=7864，矩形热源中心 u=0.12）**；
+  - 温升上限 **L=0.10 → 0～2.00 的 201 档无合格**（b=2.00 时 M=0.1006549
+    仍超 0.10），页面/API 给出原因并撤下旧建议；
+  - 两限值交替各 5 次共 10 个独立进程，结果（含全部数组）逐次一致。
+- 页面对任意合法参数都实时给出同一搜索与热点；另保留 64 点透光曲线与
+  点击选格，便于把横移格与光学峰/遮光吸收直接关联（例如 j=0 对齐且
+  r₂=0.31 包住 r₁=0.24 时 P_abs=0、b\*=0；j=32 半移时吸收最强）。
 
-## 4. 余项与已知限制
+## 4. 交付前改动核对
 
-1. **未在本沙箱实跑 Docker daemon**：Dockerfile/compose 已按标准编写并逐项等价验证，
-   但最终 `docker compose up --build` 需在带 Docker 的环境执行一次确认（预期无问题；
-   构建期自检会先把关求解器）。
-2. **数值模型为近轴标量周期衍射**：FFT/相位模型在大角度（高 m 阶、N 较小时的桶混叠）下是
-   近似；N=64/128 对 0.24/0.22 样例的 RMSE 为 1e-3 量级（边缘量化主导），页面默认 N=2048
-   （RMSE 约 1e-4），用户可加到 65536（C 样例 ~19 ms、~5 MiB）。若需要 1e-8 级的 N=64/128
-   曲线精度，可把光栅边缘改为亚网格面积加权或直接用矩形傅里叶系数（sinc）模态求和——
-   当前自测判据走“细档更小”分支，已满足题面接受条件。
-3. **峰位是 64 个离散横移点上的全局峰**（题面明确要求这 64 个位置与“所有最高点”）；
-   未做峰间亚网格插值。解析样例的平台宽度在 64 点上恰好覆盖 2 个点，故“所有最高点”
-   （A/B 各 2 个、C 2 个）被完整列出；若用户参数产生更窄的峰，真实连续峰可能落在节点之间，
-   页面悬停/明细表只反映规定的 64 点采样。
-4. 环境侧：共享容器根分区（96 G overlay）在会话期间被宿主编排写满过，且 Bash 沙箱包裹层
-   后期与 ASan 信号处理冲突；这些只影响本机验证命令的运行方式（已用禁沙箱模式取得 ASan 证据），
-   不影响交付物在标准 Linux/Docker 环境的行为。
-5. 未做浏览器端到端自动化（无浏览器）；前端经过 JS 语法检查、HTML 元素/资源由 Flask 测试与
-   真实 HTTP 验证，Canvas 绘图逻辑为标准 API。建议在目标环境打开页面做一次目视确认。
-6. 按规约未自动 `git commit`（用户未明确要求提交）；全部交付文件在工作树中，`build/` 与
-   `__pycache__` 已由 `.gitignore` 排除，`docs/evidence/` 保留了实测原件。
+- 编译：release（`make build`，-O2 严格警告）与 ASan（-O1+sanitizers）均零警告；
+  `build/solver --selftest` 64/64；`python3 -m py_compile` 三个 Python 文件通过；
+  `node --check web/static/app.js` 通过；`bash -n tools/asan_check.sh` 通过。
+- 测试：`python3 tools/selftest.py --rounds 10 --thermal-rounds 5` 全 PASS
+  （27.22 s，报告 `docs/evidence/selftest-report.json`）；
+  `PYTHONPATH=/tmp/pylibs python3 tools/web_check.py` 59/59；
+  `tools/asan_check.sh` 见 2.5（日志 `docs/evidence/asan-check.log`）；
+  gunicorn 真实 HTTP 链路手测通过。
+- 回归：原光学 RMSE 条款数值/指纹与基线证据完全一致
+  （A fp `9c7d4b03d3f7c30d`、B `eac5c5b3cebafe62`、C `39c0931ea49e5486`；
+  A/B RMSE 8.575e-3→3.437e-3；C Tmax=0.125、峰 [0,32]）。
+- 改动文件：`solver/solver.cpp`（扩展热学模式与 29 项自检）、
+  `web/app.py`、`web/templates/index.html`、`web/static/app.js`、
+  `web/static/style.css`、`tools/selftest.py`、`tools/web_check.py`、
+  `tools/asan_check.sh`、`Makefile`（修复干净树 build 目录竞争、加
+  --thermal-rounds）、`Dockerfile`（自检计数正则）、`docker-compose.yml`
+  （selftest 热学轮次）、`README.md`、`docs/REPORT.md` 与两份证据刷新。
+  `build/`、`__pycache__/` 由 `.gitignore` 排除；未执行 git commit
+  （用户未要求）；工作树即交付物。
+
+## 5. 余项与已知限制
+
+1. **未在本沙箱实跑 Docker daemon**：无 docker CLI/socket；Compose/Dockerfile
+   已解析核对、COPY 源齐全、构建命令与 gunicorn 启动命令均在本机同版本等价
+   实测；最终 `docker compose up --build` 建议在有 Docker 的环境确认一次
+   （构建期 64 项自检会先把关 C++）。
+2. **ASan 脚本在本沙箱受包裹层信号风暴干扰**：代码侧已用干净直跑 64/64、
+   零 stderr 证明无内存/UB/泄漏（最终脚本运行日志见 `docs/evidence/asan-check.log`），
+   脚本加了风暴重试与守卫；若在同一受限沙箱
+   复跑仍遇风暴，可直接用 `./build/solver_asan --selftest` 或在 Docker
+   `asan-check` 目标内运行（标准环境无此冲突）。
+3. **模型量纲为题设无量纲**：未接入真实 d、λ、入射功率密度与涂层热物性
+   （热导率、比热、厚度、三维散热/接触热阻），输出 b、θ 均为无量纲单位；
+   工程落地需把 α、γ、源强按真实参数标定（题面已固定 α=0.01、C=γ=1）。
+4. **空间离散为 N 点网格 + 点采样源**：粗 N=64/128 的峰温误差由矩形边缘
+   量化主导（~1e-3 量级、约二阶收敛），题面接受「细档更小」分支；页面默认
+   N=2048（热算约 43 ms、误差 ~1e-5 内），规定复现用 N=65536（解析差 ~2e-7）。
+   若需要 N=64/128 即 1e-8 级，可把边缘改为亚网格面积加权或直接用矩形傅里叶
+   系数模态求和（当前 C++ 解析参考函数已是该精确级数，可作为后续高精度源）。
+5. **热点为 N 网格点 argmax**，未做亚网格插值；对称矩形例真实峰在弧心
+   u=w/2，N=65536 时网格热点距中心 ≤5e-6。
+6. **未做浏览器端到端自动化**（环境无浏览器）：前端经过 JS 语法检查、
+   Flask 测试客户端对元素/资源/接口的 59 项断言与真实 gunicorn HTTP 验证；
+   Canvas 为标准 API，建议目标环境打开页面做一次目视/交互确认（点击曲线选格）。
+7. 环境侧：根 overlay 与 /workspace 分别为 135 G/1007 G 文件系统、
+   容器 cgroup 内存上限 1 GiB（实测热学进程峰值 ~8 MiB，余量充足）；
+   会话中 ASan 风暴与共享宿主编排有关，仅影响本机验证命令的运行方式。

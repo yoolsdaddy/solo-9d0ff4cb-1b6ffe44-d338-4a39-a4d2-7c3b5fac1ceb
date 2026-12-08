@@ -1,10 +1,20 @@
 == ASan/UBSan check: build/solver_asan ==
--- [1/2] built-in selftest under sanitizers (timeout 120s) --
-  [PASS] sample C max == 1/8 (got 0.125000)
-  [INFO] sample C solve_ms=70.8606 rusage_maxrss_kb=12928 vmhwm_kb=13032
-== selftest: 35/35 checks passed ==
--- [2/2] three task samples through ASan CLI (timeout 120s each) --
-    case A.out.json   peaks=[0, 1] Tmax=0.234375000000 drift=4.44e-16 vmhwm_kb=8504 OK
-    case B.out.json   peaks=[32, 33] Tmax=0.234375000000 drift=2.22e-16 vmhwm_kb=8540 OK
-    case C.out.json   peaks=[0, 32] Tmax=0.125000000000 drift=1.22e-12 vmhwm_kb=10296 OK
-== ASan/UBSan check PASS（无内存错误、无未定义行为、无泄漏；三样本峰位正确） ==
+-- [1/3] built-in selftest under sanitizers (timeout 120s, storm-retry 3) --
+  [PASS] reject thermal N=100
+  [PASS] thermal POWER_DRIFT JSON carries ok=false + code
+  [PASS] thermal error JSON omits scan/recommendation (advice withdrawn)
+== selftest: 64/64 checks passed ==
+    builtin selftest 64/64 all passed
+-- [2/3] three optical task samples through ASan CLI --
+    case A.out.json   peaks=[0, 1] Tmax=0.234375000000 drift=4.44e-16 vmhwm_kb=8632 OK
+    case B.out.json   peaks=[32, 33] Tmax=0.234375000000 drift=2.22e-16 vmhwm_kb=8640 OK
+    [env] ASan 信号风暴（沙箱包裹层已知环境问题，非代码缺陷），第 1 次重试…
+    case C.out.json   peaks=[0, 32] Tmax=0.125000000000 drift=1.22e-12 vmhwm_kb=10504 OK
+-- [3/3] thermal analytic cases through ASan CLI --
+    [env] ASan 信号风暴（沙箱包裹层已知环境问题，非代码缺陷），第 1 次重试…
+    thermal T24_N128_L105.out.json OK coarse k=159 M=0.1049267135 vmhwm_kb=9052
+    [env] ASan 信号风暴（沙箱包裹层已知环境问题，非代码缺陷），第 1 次重试…
+    thermal T24_N2048_L105.out.json OK k=158 b=1.58 M=0.1049854282 hot_u=0.12012 vmhwm_kb=9324
+    thermal T24_N128_L10.out.json NO_QUALIFYING M(b=2)=0.1007127415 vmhwm_kb=8984
+== ASan/UBSan check PASS（无内存错误、无未定义行为、无泄漏；光学三样本 + 热学三案例正确） ==
+ASAN_SCRIPT_RC=0
